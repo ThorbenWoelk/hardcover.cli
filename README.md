@@ -155,6 +155,18 @@ hc book-create "New Book"         # Create a new book entry in the database
 
 ## Development
 
+### Local Lifecycle
+
+Use the repository lifecycle commands during local development:
+
+```sh
+make start
+make stop
+make restart
+```
+
+`make start` runs the CLI help through Cargo. `make stop` is a no-op because `hc` does not run a local server.
+
 ### API Schema Synchronization
 
 This project tracks the [Hardcover API Schema](https://github.com/hardcoverapp/hardcover-docs/) to detect potential breaking changes.
