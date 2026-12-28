@@ -73,18 +73,18 @@ Status values: `want-to-read`/`wtr`, `reading`/`cr`, `read`/`r`, `paused`/`p`, `
 
 ```sh
 hc set-status 312460 wtr           # Add book / update status
-hc set-status 312460 read --rating 4.5 --notes "Great book" --owned true --review "Highly recommended"
+hc set-status 312460 read --rating 4.5 --notes "Great book" --review "Highly recommended"
 hc set-status 312460 reading --edition-id 123 --privacy 1
 
 hc rate 312460 4.5                 # Rate a book (0.5-5.0)
 
-hc update 312460 --status read --rating 5 --last-read 2026-03-15 --owned true
+hc update 312460 --status read --rating 5 --last-read 2026-03-15
 hc update 312460 --notes "Re-read" --started 2026-01-01 --recommended-for "Bob"
 
 hc remove-book 312460              # Remove from library
 ```
 
-`update` and `set-status` support: `--status`, `--rating`, `--notes`, `--date-added`, `--last-read`, `--started`, `--edition-id`, `--privacy`, `--recommended-by`, `--recommended-for`, `--owned`, `--review`, `--spoilers`
+`update` and `set-status` support: `--status`, `--rating`, `--notes`, `--date-added`, `--last-read`, `--started`, `--edition-id`, `--privacy`, `--recommended-by`, `--recommended-for`, `--review`, `--spoilers`
  
 ### Reading Progress
 
@@ -129,7 +129,7 @@ hc goals                           # Show your reading goals
 hc trending                        # Trending books (last 7 days)
 hc trending -l 20 -d 30           # Top 20 trending over 30 days
 hc trending -o 10                  # Skip first 10
-hc feed                            # Activity feed (default: 20)
+hc feed                            # Recent activity of users you follow (default: 20)
 hc feed -l 50 -o 20               # Pagination
 hc character "harry-potter"        # Show character details
 hc tags                            # List all tags
@@ -176,7 +176,7 @@ This project tracks the [Hardcover API Schema](https://github.com/hardcoverapp/h
   ```bash
   curl -fsS https://raw.githubusercontent.com/hardcoverapp/hardcover-docs/main/schema.graphql -o data/schema/schema.graphql
   ```
-- **Validation**: When the schema changes, ensure all internal queries in `src/client.rs` are still compatible.
+- **Validation**: `cargo test --test schema_validation` runs every `hc` subcommand against a local mock server and validates each query and its variables against `data/schema/schema.graphql`. It sets `HARDCOVER_API_URL`, which overrides the API address.
 
 ## Collaboration
 
