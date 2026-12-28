@@ -171,10 +171,10 @@ make restart
 
 This project tracks the [Hardcover API Schema](https://github.com/hardcoverapp/hardcover-docs/) to detect potential breaking changes.
 
-- **Automated Check**: A GitHub Action runs daily to compare our local `data/schema/schema.graphql` with the upstream version. If a drift is detected, it opens a GitHub Issue with a detailed `graphql-inspector` report.
+- **Automated Check**: A GitHub Action runs daily to compare our local `data/schema/schema.graphql` with the upstream version. If a drift is detected, it keeps one GitHub Issue updated with a detailed `graphql-inspector` report, and closes it once the schemas match again.
 - **Manual Sync**: To manually update the local schema and acknowledge upstream changes:
   ```bash
-  curl -s https://raw.githubusercontent.com/hardcoverapp/hardcover-docs/main/schema.graphql -o data/schema/schema.graphql
+  curl -fsS https://raw.githubusercontent.com/hardcoverapp/hardcover-docs/main/schema.graphql -o data/schema/schema.graphql
   ```
 - **Validation**: When the schema changes, ensure all internal queries in `src/client.rs` are still compatible.
 

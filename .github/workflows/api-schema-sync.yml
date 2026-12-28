@@ -5,6 +5,10 @@ on:
     - cron: '0 0 * * *' # Every day at midnight
   workflow_dispatch: # Allows manual triggering
 
+# Runs share one issue, so they must not overlap.
+concurrency:
+  group: api-schema-sync
+
 jobs:
   sync-schema:
     runs-on: ubuntu-latest
@@ -14,76 +18,134 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Install GraphQL Inspector
-        run: npm install -g @graphql-inspector/cli
+        run: npm install -g @graphql-inspector/cli@8.0.1
 
       - name: Fetch Latest Schema
         run: |
-          curl -s https://raw.githubusercontent.com/hardcoverapp/hardcover-docs/main/schema.graphql -o schema_remote.graphql
+          curl -fsS --retry 3 https://raw.githubusercontent.com/hardcoverapp/hardcover-docs/main/schema.graphql -o schema_remote.graphql
 
       - name: Compare Schemas
         id: compare
         run: |
-          if ! diff -q data/schema/schema.graphql schema_remote.graphql > /dev/null; then
-            echo "changed=true" >> $GITHUB_OUTPUT
-            diff -u data/schema/schema.graphql schema_remote.graphql > schema_diff.txt || true
+          # Fixed labels keep timestamps out of the diff, so the same drift always hashes the same.
+          status=0
+          diff -u --label local --label remote data/schema/schema.graphql schema_remote.graphql > schema_diff.txt || status=$?
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          if [ "$status" -eq 1 ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "changed=false" >> $GITHUB_OUTPUT
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "hash=$(sha256sum schema_diff.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Check for Breaking Changes
         if: steps.compare.outputs.changed == 'true'
-        id: inspector
         run: |
-          # Use graphql-inspector to find breaking and dangerous changes
-          # We redirect output to a file to use it in the issue body
-          graphql-inspector diff data/schema/schema.graphql schema_remote.graphql > inspector_output.txt || true
-          echo "REPORT<<EOF" >> $GITHUB_ENV
-          cat inspector_output.txt >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
+          # The inspector exits non-zero when it finds breaking changes, which is not a failure here.
+          graphql-inspector diff data/schema/schema.graphql schema_remote.graphql > inspector_output.txt 2>&1 || true
 
-      - name: Create GitHub Issue
-        if: steps.compare.outputs.changed == 'true'
-        uses: actions/github-script@v7
+      - name: Update Tracking Issue
+        uses: actions/github-script@v9
+        env:
+          CHANGED: ${{ steps.compare.outputs.changed }}
+          DIFF_HASH: ${{ steps.compare.outputs.hash }}
         with:
           script: |
             const fs = require('fs');
-            const diff = fs.readFileSync('schema_diff.txt', 'utf8').substring(0, 5000); // Limit size
-            const inspectorReport = process.env.REPORT || 'No inspector report generated.';
+            const repo = { owner: context.repo.owner, repo: context.repo.repo };
+
+            // The marker identifies the one issue this workflow manages, and the drift it describes.
+            const markerPrefix = '<!-- api-schema-sync:';
+            const marker = `${markerPrefix}${process.env.DIFF_HASH} -->`;
+
+            const openIssues = await github.paginate(github.rest.issues.listForRepo, {
+              ...repo,
+              state: 'open',
+              creator: 'github-actions[bot]',
+              labels: 'api-change',
+              per_page: 100
+            });
+            const tracking = openIssues.find(
+              (issue) => !issue.pull_request && issue.body?.includes(markerPrefix)
+            );
+
+            if (process.env.CHANGED !== 'true') {
+              if (tracking) {
+                await github.rest.issues.createComment({
+                  ...repo,
+                  issue_number: tracking.number,
+                  body: 'The local schema matches the published one again.'
+                });
+                await github.rest.issues.update({
+                  ...repo,
+                  issue_number: tracking.number,
+                  state: 'closed',
+                  state_reason: 'completed'
+                });
+              }
+              core.info('Schemas match.');
+              return;
+            }
+
+            if (tracking?.body.includes(marker)) {
+              core.info(`Issue #${tracking.number} already describes this drift.`);
+              return;
+            }
+
+            // GitHub rejects issue bodies over 65,536 characters.
+            const excerpt = (file, limit) => {
+              const text = fs.readFileSync(file, 'utf8').trim();
+              return text.length > limit ? `${text.slice(0, limit)}\n... (truncated)` : text;
+            };
+            const inspectorReport =
+              excerpt('inspector_output.txt', 40000) || 'No inspector report generated.';
+            const diff = excerpt('schema_diff.txt', 5000);
 
             const body = `
+            ${marker}
             ## 🚨 Hardcover API Schema Change Detected
 
             The remote schema at \`hardcoverapp/hardcover-docs\` has diverged from our local version.
+            This issue is updated in place when the schema changes again, and closed once the two match.
 
             ### 🔍 GraphQL Inspector Report
-            \`\`\`
+            ~~~~
             ${inspectorReport}
-            \`\`\`
+            ~~~~
 
             ### 📝 Raw Diff (First 5k chars)
-            \`\`\`diff
+            ~~~~diff
             ${diff}
-            \`\`\`
+            ~~~~
 
             **Action Required:**
             1. Review the changes above.
-            2. Run \`curl -s https://raw.githubusercontent.com/hardcoverapp/hardcover-docs/main/schema.graphql -o data/schema/schema.graphql\` locally.
+            2. Run \`curl -fsS https://raw.githubusercontent.com/hardcoverapp/hardcover-docs/main/schema.graphql -o data/schema/schema.graphql\` locally.
             3. Update the CLI queries if needed.
             4. Commit the new schema to \`main\`.
-            `;
+            `.trim();
 
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: 'chore(api): Schema update detected',
-              body: body.trim(),
-              labels: ['api-change', 'automated']
-            });
+            if (tracking) {
+              await github.rest.issues.update({ ...repo, issue_number: tracking.number, body });
+              // Editing the body notifies nobody, so announce the new drift in a comment.
+              await github.rest.issues.createComment({
+                ...repo,
+                issue_number: tracking.number,
+                body: 'The published schema changed again. The report above is updated.'
+              });
+            } else {
+              await github.rest.issues.create({
+                ...repo,
+                title: 'chore(api): Schema update detected',
+                body,
+                labels: ['api-change', 'automated']
+              });
+            }
