@@ -108,19 +108,19 @@ pub fn print_book_detail(book: &Value) {
         }
     }
 
-    if let Some(desc) = book.get("description").and_then(|d| d.as_str()) {
-        if !desc.is_empty() {
-            println!("\n{}", "Description:".bold());
-            // Trim HTML tags roughly
-            let clean = desc
-                .replace("<br>", "\n")
-                .replace("<br/>", "\n")
-                .replace("<br />", "\n")
-                .replace("<p>", "")
-                .replace("</p>", "\n");
-            let re_simple = strip_html(&clean);
-            println!("{}", re_simple.dimmed());
-        }
+    if let Some(desc) = book.get("description").and_then(|d| d.as_str())
+        && !desc.is_empty()
+    {
+        println!("\n{}", "Description:".bold());
+        // Trim HTML tags roughly
+        let clean = desc
+            .replace("<br>", "\n")
+            .replace("<br/>", "\n")
+            .replace("<br />", "\n")
+            .replace("<p>", "")
+            .replace("</p>", "\n");
+        let re_simple = strip_html(&clean);
+        println!("{}", re_simple.dimmed());
     }
 }
 
@@ -481,10 +481,10 @@ pub fn print_series(series: &Value) {
     );
     println!("{} {}", "ID:".bold(), get_int(series, "id"));
 
-    if let Some(desc) = series.get("description").and_then(|d| d.as_str()) {
-        if !desc.is_empty() {
-            println!("{}", strip_html(desc).dimmed());
-        }
+    if let Some(desc) = series.get("description").and_then(|d| d.as_str())
+        && !desc.is_empty()
+    {
+        println!("{}", strip_html(desc).dimmed());
     }
 
     if let Some(books) = series.get("book_series").and_then(|bs| bs.as_array()) {
@@ -673,21 +673,20 @@ pub fn print_character(character: &Value) {
     if let Some(books) = character
         .get("book_characters")
         .and_then(|bc| bc.as_array())
+        && !books.is_empty()
     {
-        if !books.is_empty() {
-            println!("\n{}", "Books featuring this character:".bold());
-            for bc in books {
-                let book = &bc["book"];
-                let title = get_str(book, "title");
-                let id = get_int(book, "id");
-                let authors = author_names(book);
-                println!(
-                    "  {} {} - {}",
-                    format!("[{id}]").dimmed(),
-                    title.bold(),
-                    authors
-                );
-            }
+        println!("\n{}", "Books featuring this character:".bold());
+        for bc in books {
+            let book = &bc["book"];
+            let title = get_str(book, "title");
+            let id = get_int(book, "id");
+            let authors = author_names(book);
+            println!(
+                "  {} {} - {}",
+                format!("[{id}]").dimmed(),
+                title.bold(),
+                authors
+            );
         }
     }
 }
