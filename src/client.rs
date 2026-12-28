@@ -60,6 +60,30 @@ impl HardcoverClient {
         Ok(data["data"].clone())
     }
 
+    /// Runs a mutation and fails if its payload reports an error. Hardcover answers a
+    /// rejected mutation with HTTP 200 and puts the reason in the payload's `error` or
+    /// `errors` field, or sets `success` to false.
+    async fn mutate(&self, query: &str, variables: Value, field: &str) -> Result<Value> {
+        let data = self.query(query, Some(variables)).await?;
+        let payload = &data[field];
+        let mut errors: Vec<String> = payload["errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(payload.get("error"))
+            .filter_map(|e| e.as_str())
+            .filter(|e| !e.is_empty())
+            .map(String::from)
+            .collect();
+        if errors.is_empty() && payload["success"] == json!(false) {
+            errors.push("the API reported no success".to_string());
+        }
+        if !errors.is_empty() {
+            anyhow::bail!("Hardcover rejected {field}: {}", errors.join("; "));
+        }
+        Ok(data)
+    }
+
     pub async fn me(&self) -> Result<Value> {
         let query = r#"{ me { id username } }"#;
         let data = self.query(query, None).await?;
@@ -144,47 +168,50 @@ impl HardcoverClient {
         Ok(Value::Array(all))
     }
 
+    /// Creates a book, or returns the matching one if Hardcover already has it.
+    /// The payload's `created` field tells the two apart.
     pub async fn create_book(
         &self,
         title: &str,
         pages: Option<i32>,
         release_date: Option<&str>,
-        description: Option<&str>,
     ) -> Result<Value> {
-        let query = r#"mutation ($input: createBookInput!) {
-            createBook(input: $input) {
-                book { id title slug }
+        let query = r#"mutation ($edition: EditionInput!) {
+            insert_book(edition: $edition) {
+                id created throttled errors
+                edition { book { id title slug } }
             }
         }"#;
-        let mut input = json!({ "title": title });
+        let mut dto = json!({ "title": title });
         if let Some(p) = pages {
-            input["pages"] = json!(p);
+            dto["page_count"] = json!(p);
         }
         if let Some(d) = release_date {
-            input["release_date"] = json!(d);
+            dto["release_date"] = json!(d);
         }
-        if let Some(desc) = description {
-            input["description"] = json!(desc);
+        let vars = json!({ "edition": { "dto": dto } });
+        let data = self.mutate(query, vars, "insert_book").await?;
+        let result = &data["insert_book"];
+        if result["throttled"] == json!(true) {
+            anyhow::bail!("Hardcover's daily limit for creating books is reached");
         }
-        let vars = json!({ "input": input });
-        let data = self.query(query, Some(vars)).await?;
-        Ok(data["createBook"]["book"].clone())
+        Ok(result.clone())
     }
 
     pub async fn insert_user_book(&self, object: Value) -> Result<Value> {
         let query = r#"mutation ($object: UserBookCreateInput!) {
-            insert_user_book(object: $object) { id status_id book { id title } }
+            insert_user_book(object: $object) { id error }
         }"#;
         let vars = json!({ "object": object });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "insert_user_book").await
     }
 
     pub async fn update_user_book(&self, user_book_id: i64, updates: Value) -> Result<Value> {
         let query = r#"mutation ($id: Int!, $object: UserBookUpdateInput!) {
-            update_user_book(id: $id, object: $object) { id status_id rating }
+            update_user_book(id: $id, object: $object) { id error }
         }"#;
         let vars = json!({ "id": user_book_id, "object": updates });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "update_user_book").await
     }
 
     pub async fn delete_user_book(&self, user_book_id: i64) -> Result<Value> {
@@ -192,7 +219,7 @@ impl HardcoverClient {
             delete_user_book(id: $id) { id }
         }"#;
         let vars = json!({ "id": user_book_id });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "delete_user_book").await
     }
 
     pub async fn find_user_book_for_book(&self, book_id: i64) -> Result<Option<Value>> {
@@ -241,7 +268,7 @@ impl HardcoverClient {
         privacy: Option<i32>,
     ) -> Result<Value> {
         let query = r#"mutation ($object: ListInput!) {
-            insert_list(object: $object) { id name slug }
+            insert_list(object: $object) { id errors list { name slug } }
         }"#;
         let mut obj = json!({ "name": name });
         if let Some(desc) = description {
@@ -254,7 +281,7 @@ impl HardcoverClient {
             obj["privacy_setting_id"] = json!(p);
         }
         let vars = json!({ "object": obj });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "insert_list").await
     }
 
     pub async fn update_list(
@@ -266,7 +293,7 @@ impl HardcoverClient {
         privacy: Option<i32>,
     ) -> Result<Value> {
         let query = r#"mutation ($id: Int!, $object: ListInput!) {
-            update_list(id: $id, object: $object) { id name }
+            update_list(id: $id, object: $object) { id errors }
         }"#;
         let mut obj = json!({});
         if let Some(n) = name {
@@ -282,15 +309,15 @@ impl HardcoverClient {
             obj["privacy_setting_id"] = json!(p);
         }
         let vars = json!({ "id": list_id, "object": obj });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "update_list").await
     }
 
     pub async fn delete_list(&self, list_id: i64) -> Result<Value> {
         let query = r#"mutation ($id: Int!) {
-            delete_list(id: $id) { id }
+            delete_list(id: $id) { success }
         }"#;
         let vars = json!({ "id": list_id });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "delete_list").await
     }
 
     pub async fn add_book_to_list(
@@ -301,7 +328,7 @@ impl HardcoverClient {
         edition_id: Option<i64>,
     ) -> Result<Value> {
         let query = r#"mutation ($object: ListBookInput!) {
-            insert_list_book(object: $object) { id list_id book { id title } }
+            insert_list_book(object: $object) { id list_book { book { title } } }
         }"#;
         let mut obj = json!({ "list_id": list_id, "book_id": book_id });
         if let Some(p) = position {
@@ -311,7 +338,7 @@ impl HardcoverClient {
             obj["edition_id"] = json!(e);
         }
         let vars = json!({ "object": obj });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "insert_list_book").await
     }
 
     pub async fn remove_list_book(&self, list_book_id: i64) -> Result<Value> {
@@ -319,7 +346,7 @@ impl HardcoverClient {
             delete_list_book(id: $id) { id }
         }"#;
         let vars = json!({ "id": list_book_id });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "delete_list_book").await
     }
 
     pub async fn my_goals(&self) -> Result<Value> {
@@ -330,17 +357,24 @@ impl HardcoverClient {
         Ok(data["me"][0]["goals"].clone())
     }
 
+    /// Recent activity of the users you follow, newest first.
     pub async fn activity_feed(&self, limit: i32, offset: i32) -> Result<Value> {
-        let query = r#"query ($limit: Int!, $offset: Int!) {
-            activity_feed(args: { feed_limit: $limit, feed_offset: $offset }, order_by: { created_at: desc }) {
+        let me = self.me().await?;
+        let user_id = me["id"].as_i64().context("Could not get user ID")?;
+
+        let query = r#"query ($limit: Int!, $offset: Int!, $where: activities_bool_exp) {
+            activities(limit: $limit, offset: $offset, order_by: { created_at: desc }, where: $where) {
                 id event created_at
                 user { username }
                 book { title slug }
             }
         }"#;
-        let vars = json!({ "limit": limit, "offset": offset });
+        let followed_by_me = json!({
+            "user": { "followed_by_users": { "user_id": { "_eq": user_id } } }
+        });
+        let vars = json!({ "limit": limit, "offset": offset, "where": followed_by_me });
         let data = self.query(query, Some(vars)).await?;
-        Ok(data["activity_feed"].clone())
+        Ok(data["activities"].clone())
     }
 
     // --- Search (multi-type) ---
@@ -380,20 +414,20 @@ impl HardcoverClient {
 
     pub async fn update_profile(&self, updates: Value) -> Result<Value> {
         let query = r#"mutation ($user: update_user_input!) {
-            update_user(user: $user) { id username name bio location }
+            update_user(user: $user) { id errors }
         }"#;
         let vars = json!({ "user": updates });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "update_user").await
     }
 
     // --- Follows ---
 
     pub async fn follow_entity(&self, followable_id: i64, followable_type: &str) -> Result<Value> {
         let query = r#"mutation ($id: Int!, $type: String!) {
-            insert_follow(followable_id: $id, followable_type: $type) { id }
+            insert_follow(followable_id: $id, followable_type: $type) { id error }
         }"#;
         let vars = json!({ "id": followable_id, "type": followable_type });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "insert_follow").await
     }
 
     pub async fn unfollow_entity(
@@ -402,31 +436,31 @@ impl HardcoverClient {
         followable_type: &str,
     ) -> Result<Value> {
         let query = r#"mutation ($id: Int!, $type: String!) {
-            delete_follow(followable_id: $id, followable_type: $type) { id }
+            delete_follow(followable_id: $id, followable_type: $type) { success error }
         }"#;
         let vars = json!({ "id": followable_id, "type": followable_type });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "delete_follow").await
     }
 
     pub async fn follow_list(&self, list_id: i64) -> Result<Value> {
         let query = r#"mutation ($list_id: Int!) {
-            upsert_followed_list(list_id: $list_id) { id }
+            upsert_followed_list(list_id: $list_id) { id errors }
         }"#;
         let vars = json!({ "list_id": list_id });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "upsert_followed_list").await
     }
 
     pub async fn unfollow_list(&self, list_id: i64) -> Result<Value> {
         let query = r#"mutation ($list_id: Int!) {
-            delete_followed_list(list_id: $list_id) { id }
+            delete_followed_list(list_id: $list_id) { success }
         }"#;
         let vars = json!({ "list_id": list_id });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "delete_followed_list").await
     }
 
     pub async fn my_following(&self) -> Result<Value> {
         let query = r#"{ me { followed_users(order_by: { created_at: desc }) {
-            id user { id username name }
+            id followed_user { id username name }
         } } }"#;
         let data = self.query(query, None).await?;
         Ok(data["me"][0]["followed_users"].clone())
@@ -439,15 +473,15 @@ impl HardcoverClient {
             upsert_like(likeable_id: $id, likeable_type: $type) { id }
         }"#;
         let vars = json!({ "id": likeable_id, "type": likeable_type });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "upsert_like").await
     }
 
     pub async fn unlike(&self, likeable_id: i64, likeable_type: &str) -> Result<Value> {
         let query = r#"mutation ($id: Int!, $type: String!) {
-            delete_like(likeable_id: $id, likeable_type: $type) { id }
+            delete_like(likeable_id: $id, likeable_type: $type) { likes_count }
         }"#;
         let vars = json!({ "id": likeable_id, "type": likeable_type });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "delete_like").await
     }
 
     // --- Reading Journals ---
@@ -487,7 +521,7 @@ impl HardcoverClient {
         privacy_setting_id: i32,
     ) -> Result<Value> {
         let query = r#"mutation ($object: ReadingJournalCreateType!) {
-            insert_reading_journal(object: $object) { id event entry }
+            insert_reading_journal(object: $object) { id errors }
         }"#;
         let mut obj = json!({
             "book_id": book_id,
@@ -505,15 +539,15 @@ impl HardcoverClient {
             obj["edition_id"] = json!(eid);
         }
         let vars = json!({ "object": obj });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "insert_reading_journal").await
     }
 
     pub async fn update_journal(&self, journal_id: i64, updates: Value) -> Result<Value> {
         let query = r#"mutation ($id: Int!, $object: ReadingJournalUpdateType!) {
-            update_reading_journal(id: $id, object: $object) { id event entry }
+            update_reading_journal(id: $id, object: $object) { id errors }
         }"#;
         let vars = json!({ "id": journal_id, "object": updates });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "update_reading_journal").await
     }
 
     pub async fn delete_journal(&self, journal_id: i64) -> Result<Value> {
@@ -521,7 +555,7 @@ impl HardcoverClient {
             delete_reading_journal(id: $id) { id }
         }"#;
         let vars = json!({ "id": journal_id });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "delete_reading_journal").await
     }
 
     // --- Book reads (date tracking) ---
@@ -536,7 +570,7 @@ impl HardcoverClient {
         progress_pages: Option<i32>,
     ) -> Result<Value> {
         let query = r#"mutation ($user_book_id: Int!, $user_book_read: DatesReadInput!) {
-            insert_user_book_read(user_book_id: $user_book_id, user_book_read: $user_book_read) { id }
+            insert_user_book_read(user_book_id: $user_book_id, user_book_read: $user_book_read) { id error }
         }"#;
         let mut read = json!({});
         if let Some(s) = started_at {
@@ -555,23 +589,23 @@ impl HardcoverClient {
             read["progress_pages"] = json!(pp);
         }
         let vars = json!({ "user_book_id": user_book_id, "user_book_read": read });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "insert_user_book_read").await
     }
 
     pub async fn update_book_read(&self, read_id: i64, updates: Value) -> Result<Value> {
         let query = r#"mutation ($id: Int!, $object: DatesReadInput!) {
-            update_user_book_read(id: $id, object: $object) { id }
+            update_user_book_read(id: $id, object: $object) { id error }
         }"#;
         let vars = json!({ "id": read_id, "object": updates });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "update_user_book_read").await
     }
 
     pub async fn delete_book_read(&self, read_id: i64) -> Result<Value> {
         let query = r#"mutation ($id: Int!) {
-            delete_user_book_read(id: $id) { id }
+            delete_user_book_read(id: $id) { id error }
         }"#;
         let vars = json!({ "id": read_id });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "delete_user_book_read").await
     }
 
     pub async fn book_reads(&self, book_id: i64) -> Result<Value> {
@@ -782,7 +816,7 @@ impl HardcoverClient {
     ) -> Result<Value> {
         let query = r#"mutation ($id: bigint!, $tags: [BasicTag]!, $type: String!) {
             upsert_tags(id: $id, tags: $tags, type: $type) {
-                success
+                tags { tag }
             }
         }"#;
         let tags = tag_names
@@ -797,7 +831,7 @@ impl HardcoverClient {
             "tags": tags,
             "type": entity_type
         });
-        self.query(query, Some(vars)).await
+        self.mutate(query, vars, "upsert_tags").await
     }
 
     // --- Trending ---

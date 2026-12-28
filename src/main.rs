@@ -47,14 +47,11 @@ enum Commands {
     BookCreate {
         /// Title
         title: String,
-        /// Description
-        #[arg(short, long)]
-        description: Option<String>,
         /// Number of pages
         #[arg(short, long)]
         pages: Option<i32>,
         /// Release date (YYYY-MM-DD)
-        #[arg(short, long)]
+        #[arg(long)]
         date: Option<String>,
     },
     /// Show editions for a book
@@ -193,9 +190,6 @@ enum Commands {
         /// Privacy setting ID
         #[arg(long)]
         privacy: Option<i32>,
-        /// Owned copy
-        #[arg(long)]
-        owned: Option<bool>,
         /// Public review
         #[arg(long)]
         review: Option<String>,
@@ -244,9 +238,6 @@ enum Commands {
         /// Recommended for
         #[arg(long)]
         recommended_for: Option<String>,
-        /// Owned copy
-        #[arg(long)]
-        owned: Option<bool>,
         /// Public review
         #[arg(long)]
         review: Option<String>,
@@ -346,7 +337,7 @@ enum Commands {
         /// Journal entry ID
         journal_id: i64,
         /// Event type
-        #[arg(short, long)]
+        #[arg(long)]
         event: Option<String>,
         /// Journal text
         #[arg(short, long)]
@@ -508,7 +499,11 @@ enum Commands {
 
 fn build_client() -> Result<HardcoverClient> {
     let token = config::resolve_api_key()?;
-    Ok(HardcoverClient::new(token))
+    // Lets the tests point the real binary at a local mock server.
+    match std::env::var("HARDCOVER_API_URL") {
+        Ok(url) => Ok(HardcoverClient::with_url(token, url)),
+        Err(_) => Ok(HardcoverClient::new(token)),
+    }
 }
 
 #[tokio::main]
@@ -558,16 +553,15 @@ async fn main() -> Result<()> {
             };
             print_book_detail(&book);
         }
-        Commands::BookCreate {
-            title,
-            description,
-            pages,
-            date,
-        } => {
-            let book = client
-                .create_book(&title, pages, date.as_deref(), description.as_deref())
-                .await?;
-            println!("Created book: {} (ID: {})", book["title"], book["id"]);
+        Commands::BookCreate { title, pages, date } => {
+            let result = client.create_book(&title, pages, date.as_deref()).await?;
+            let book = &result["edition"]["book"];
+            let verb = if result["created"] == json!(false) {
+                "Book already exists"
+            } else {
+                "Created book"
+            };
+            println!("{verb}: {} (ID: {})", book["title"], book["id"]);
         }
         Commands::Editions { book_id } => {
             let editions = client.editions_by_book_id(book_id).await?;
@@ -673,7 +667,6 @@ async fn main() -> Result<()> {
             date_added,
             edition_id,
             privacy,
-            owned,
             review,
             recommended_for,
         } => {
@@ -697,11 +690,8 @@ async fn main() -> Result<()> {
             if let Some(p) = privacy {
                 obj["privacy_setting_id"] = json!(p);
             }
-            if let Some(o) = owned {
-                obj["owned"] = json!(o);
-            }
             if let Some(r) = &review {
-                obj["review"] = json!(r);
+                obj["review_markdown"] = json!(r);
             }
             if let Some(rf) = &recommended_for {
                 obj["recommended_for"] = json!(rf);
@@ -752,7 +742,6 @@ async fn main() -> Result<()> {
             privacy,
             recommended_by,
             recommended_for,
-            owned,
             review,
             spoilers,
         } => {
@@ -795,11 +784,8 @@ async fn main() -> Result<()> {
             if let Some(r) = recommended_for {
                 updates["recommended_for"] = json!(r);
             }
-            if let Some(o) = owned {
-                updates["owned"] = json!(o);
-            }
             if let Some(r) = review {
-                updates["review"] = json!(r);
+                updates["review_markdown"] = json!(r);
             }
             if let Some(s) = spoilers {
                 updates["review_has_spoilers"] = json!(s);
@@ -955,7 +941,7 @@ async fn main() -> Result<()> {
             let result = client
                 .create_list(&name, description.as_deref(), ranked, privacy)
                 .await?;
-            println!("Created list: {}", result["insert_list"]["name"]);
+            println!("Created list: {}", result["insert_list"]["list"]["name"]);
             println!("ID: {}", result["insert_list"]["id"]);
         }
         Commands::ListUpdate {
@@ -985,7 +971,7 @@ async fn main() -> Result<()> {
             let result = client
                 .add_book_to_list(list_id, book_id, position, edition_id)
                 .await?;
-            let title = result["insert_list_book"]["book"]["title"]
+            let title = result["insert_list_book"]["list_book"]["book"]["title"]
                 .as_str()
                 .unwrap_or("unknown");
             println!("Added \"{title}\" to list {list_id}");

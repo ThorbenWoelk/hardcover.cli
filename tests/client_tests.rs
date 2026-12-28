@@ -833,9 +833,10 @@ async fn my_following_returns_data() {
     let mut server = Server::new_async().await;
     server
         .mock("POST", "/")
+        .match_body(Matcher::Regex("followed_user \\{".to_string()))
         .with_body(mock_graphql_response(json!({
             "me": [{"followed_users": [
-                {"id": 1, "user": {"id": 100, "username": "bookworm42", "name": "Jane"}}
+                {"id": 1, "followed_user": {"id": 100, "username": "bookworm42", "name": "Jane"}}
             ]}]
         })))
         .create_async()
@@ -845,7 +846,7 @@ async fn my_following_returns_data() {
     let following = client.my_following().await.unwrap();
 
     assert_eq!(following.as_array().unwrap().len(), 1);
-    assert_eq!(following[0]["user"]["username"], "bookworm42");
+    assert_eq!(following[0]["followed_user"]["username"], "bookworm42");
 }
 
 #[tokio::test]
@@ -873,7 +874,8 @@ async fn activity_feed_returns_data() {
     server
         .mock("POST", "/")
         .with_body(mock_graphql_response(json!({
-            "activity_feed": [
+            "me": [{"id": 1, "username": "toto_hardcover"}],
+            "activities": [
                 {
                     "id": 123,
                     "event": "status_update",
@@ -898,7 +900,9 @@ async fn activity_feed_empty() {
     let mut server = Server::new_async().await;
     server
         .mock("POST", "/")
-        .with_body(mock_graphql_response(json!({"activity_feed": []})))
+        .with_body(mock_graphql_response(
+            json!({"me": [{"id": 1, "username": "toto_hardcover"}], "activities": []}),
+        ))
         .create_async()
         .await;
 
@@ -1088,4 +1092,81 @@ async fn invalid_json_returns_err() {
     let result = client.me().await;
 
     assert!(result.is_err());
+}
+
+// --- mutation payload errors ---
+
+#[tokio::test]
+async fn rejected_mutations_return_err() {
+    for (payload, expected) in [
+        (
+            json!({"id": null, "error": "Rating is invalid"}),
+            "Rating is invalid",
+        ),
+        (
+            json!({"id": null, "errors": ["Bad", "Worse"]}),
+            "Bad; Worse",
+        ),
+        (json!({"success": false}), "no success"),
+    ] {
+        let mut server = Server::new_async().await;
+        server
+            .mock("POST", "/")
+            .with_body(mock_graphql_response(
+                json!({ "update_user_book": payload }),
+            ))
+            .create_async()
+            .await;
+
+        let client = test_client(&server);
+        let err = client
+            .update_user_book(1, json!({"rating": 9}))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains(expected), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn successful_mutation_with_empty_error_fields_is_ok() {
+    let mut server = Server::new_async().await;
+    server
+        .mock("POST", "/")
+        .with_body(mock_graphql_response(json!({
+            "update_user_book": {"id": 1, "error": null}
+        })))
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let data = client.update_user_book(1, json!({})).await.unwrap();
+    assert_eq!(data["update_user_book"]["id"], 1);
+}
+
+#[tokio::test]
+async fn create_book_returns_book_and_reports_throttling() {
+    for (throttled, ok) in [(false, true), (true, false)] {
+        let mut server = Server::new_async().await;
+        server
+            .mock("POST", "/")
+            .match_body(Matcher::PartialJsonString(
+                json!({"variables": {"edition": {"dto": {"title": "New", "page_count": 300}}}})
+                    .to_string(),
+            ))
+            .with_body(mock_graphql_response(json!({
+                "insert_book": {
+                    "id": 5, "created": true, "throttled": throttled, "errors": [],
+                    "edition": {"book": {"id": 9, "title": "New", "slug": "new"}}
+                }
+            })))
+            .create_async()
+            .await;
+
+        let client = test_client(&server);
+        let result = client.create_book("New", Some(300), None).await;
+        assert_eq!(result.is_ok(), ok);
+        if let Ok(book) = result {
+            assert_eq!(book["edition"]["book"]["id"], 9);
+        }
+    }
 }
