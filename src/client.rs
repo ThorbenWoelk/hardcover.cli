@@ -460,7 +460,7 @@ impl HardcoverClient {
 
     pub async fn my_following(&self) -> Result<Value> {
         let query = r#"{ me { followed_users(order_by: { created_at: desc }) {
-            id user { id username name }
+            id followed_user { id username name }
         } } }"#;
         let data = self.query(query, None).await?;
         Ok(data["me"][0]["followed_users"].clone())

@@ -620,7 +620,7 @@ pub fn print_following(following: &Value) {
     }
 
     for f in arr {
-        let user = &f["user"];
+        let user = &f["followed_user"];
         let id = get_int(user, "id");
         let username = get_str(user, "username");
         let name = user.get("name").and_then(|n| n.as_str()).unwrap_or("");

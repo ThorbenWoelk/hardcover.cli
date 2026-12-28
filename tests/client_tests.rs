@@ -833,9 +833,10 @@ async fn my_following_returns_data() {
     let mut server = Server::new_async().await;
     server
         .mock("POST", "/")
+        .match_body(Matcher::Regex("followed_user \\{".to_string()))
         .with_body(mock_graphql_response(json!({
             "me": [{"followed_users": [
-                {"id": 1, "user": {"id": 100, "username": "bookworm42", "name": "Jane"}}
+                {"id": 1, "followed_user": {"id": 100, "username": "bookworm42", "name": "Jane"}}
             ]}]
         })))
         .create_async()
@@ -845,7 +846,7 @@ async fn my_following_returns_data() {
     let following = client.my_following().await.unwrap();
 
     assert_eq!(following.as_array().unwrap().len(), 1);
-    assert_eq!(following[0]["user"]["username"], "bookworm42");
+    assert_eq!(following[0]["followed_user"]["username"], "bookworm42");
 }
 
 #[tokio::test]

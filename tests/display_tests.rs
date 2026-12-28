@@ -664,7 +664,7 @@ fn print_following_with_data() {
     let following = json!([
         {
             "id": 1,
-            "user": {
+            "followed_user": {
                 "id": 100,
                 "username": "bookworm42",
                 "name": "Jane Doe"
@@ -672,7 +672,7 @@ fn print_following_with_data() {
         },
         {
             "id": 2,
-            "user": {
+            "followed_user": {
                 "id": 200,
                 "username": "reader99",
                 "name": null
