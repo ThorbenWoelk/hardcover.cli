@@ -1,10 +1,10 @@
 ---
 description: How to sync and validate the Hardcover API schema
 ---
-1.  **Check for changes**: Run the GitHub Action manually or wait for the daily run. If a drift is detected, an Issue is created.
+1.  **Check for changes**: Run the GitHub Action manually or wait for the daily run. If a drift is detected, one tracking Issue is created or updated. It closes once the schemas match again.
 2.  **Sync locally**:
     ```bash
-    curl -s https://raw.githubusercontent.com/hardcoverapp/hardcover-docs/main/schema.graphql -o data/schema/schema.graphql
+    curl -fsS https://raw.githubusercontent.com/hardcoverapp/hardcover-docs/main/schema.graphql -o data/schema/schema.graphql
     ```
 3.  **Validate**: Run `graphql-inspector diff` or `validate` manually (if installed via bun/npm):
     ```bash
