@@ -28,20 +28,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Cross-built on an Intel machine, because GitHub often has no free Apple
+          # Silicon one. The tests run on Intel, and the binary itself is not run.
           - platform: darwin-arm64
-            runner: macos-26
+            runner: macos-26-intel
+            target: aarch64-apple-darwin
           - platform: darwin-x86_64
             runner: macos-26-intel
+            target: x86_64-apple-darwin
           # The oldest available Ubuntu, so the binary also runs on older distributions.
           - platform: linux-x86_64
             runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       - name: Install stable Rust
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
           rustup default stable
 
       - name: Read the version
@@ -59,15 +64,23 @@ jobs:
         run: cargo test --locked
 
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Check the binary runs
+        if: matrix.platform != 'darwin-arm64'
+        run: ./target/${{ matrix.target }}/release/hc --help
+
+      - name: Check the Apple Silicon binary
+        if: matrix.platform == 'darwin-arm64'
+        run: |
+          test "$(lipo -archs target/${{ matrix.target }}/release/hc)" = arm64
+          codesign --verify --verbose target/${{ matrix.target }}/release/hc
 
       - name: Package
         shell: bash
         env:
           ARCHIVE: hc-${{ steps.version.outputs.version }}-${{ matrix.platform }}.tar.gz
-        run: |
-          ./target/release/hc --help > /dev/null
-          tar -czf "$ARCHIVE" -C target/release hc
+        run: tar -czf "$ARCHIVE" -C target/${{ matrix.target }}/release hc
 
       - name: Upload
         uses: actions/upload-artifact@v7
