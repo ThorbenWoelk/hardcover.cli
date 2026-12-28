@@ -107,7 +107,7 @@ hc journal-delete 456              # Delete entry
 ```
 
 ```sh
-hc lists                           # Show your lists
+hc lists                           # Show your lists and who can see them
 hc list 371666                     # Show list details with books
 
 hc list-create "Sci-Fi"            # Create a list

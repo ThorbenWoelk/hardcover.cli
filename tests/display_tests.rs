@@ -303,7 +303,7 @@ fn print_lists_with_data() {
             "name": "Favorites",
             "description": "My top picks",
             "books_count": 16,
-            "public": true,
+            "privacy_setting_id": 1,
             "ranked": true,
             "slug": "favorites"
         },
@@ -312,7 +312,7 @@ fn print_lists_with_data() {
             "name": "Owned",
             "description": null,
             "books_count": 0,
-            "public": false,
+            "privacy_setting_id": 3,
             "ranked": false,
             "slug": "owned"
         }

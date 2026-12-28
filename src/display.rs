@@ -295,11 +295,13 @@ pub fn print_lists(lists: &Value) {
         let id = get_int(list, "id");
         let name = get_str(list, "name");
         let count = get_int(list, "books_count");
-        let public = list
-            .get("public")
-            .and_then(|p| p.as_bool())
-            .unwrap_or(false);
-        let vis = if public { "public" } else { "private" };
+        // Not the `public` field: the API reports it as true for private lists too.
+        let vis = match list["privacy_setting_id"].as_i64() {
+            Some(1) => "public",
+            Some(2) => "followers only",
+            Some(3) => "private",
+            _ => "visibility unknown",
+        };
 
         println!(
             "  {} {} - {} books ({})",

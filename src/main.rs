@@ -7,7 +7,7 @@ use hc::config;
 use hc::display::*;
 
 #[derive(Parser)]
-#[command(name = "hc", about = "Hardcover.app CLI - manage your books")]
+#[command(name = "hc", version, about = "Hardcover.app CLI - manage your books")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

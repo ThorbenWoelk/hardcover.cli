@@ -240,7 +240,7 @@ impl HardcoverClient {
 
     pub async fn my_lists(&self) -> Result<Value> {
         let query = r#"{ me { lists(order_by: { updated_at: desc }) {
-            id name description books_count public ranked slug
+            id name description books_count privacy_setting_id ranked slug
         } } }"#;
         let data = self.query(query, None).await?;
         Ok(data["me"][0]["lists"].clone())

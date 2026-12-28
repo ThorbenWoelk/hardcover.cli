@@ -354,8 +354,8 @@ async fn my_lists_returns_data() {
         .mock("POST", "/")
         .with_body(mock_graphql_response(json!({
             "me": [{"lists": [
-                {"id": 371666, "name": "Favorites", "description": null, "books_count": 16, "public": true, "ranked": true, "slug": "favorites"},
-                {"id": 371379, "name": "Owned", "description": null, "books_count": 0, "public": false, "ranked": false, "slug": "owned"}
+                {"id": 371666, "name": "Favorites", "description": null, "books_count": 16, "privacy_setting_id": 1, "ranked": true, "slug": "favorites"},
+                {"id": 371379, "name": "Owned", "description": null, "books_count": 0, "privacy_setting_id": 3, "ranked": false, "slug": "owned"}
             ]}]
         })))
         .create_async()
